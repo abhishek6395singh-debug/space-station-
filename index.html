@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}</style>
+<title>Space Station</title>
+<meta name="claude:search" content="A pipe-turning puzzle game. Tap or click pipe pieces to route power from the reactor to every dark module. Levels grow from a 4 by 4 to a 7 by 7 station, with hints.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito:wght@500;700&display=swap">
+<style>
+/* layout: one centred column — title, stats, square garden, controls */
+:root{--bg:#eceef6;--fg:#171b3a;--soil:#d3d7e8;--soil2:#c9cee2;--pipe:#6b7090;--water:#0a7f86;--bloom:#f2b21b;--sun:#e8590c;--btn:#171b3a;--btnfg:#f5f6ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0b0d1f;--fg:#e6e8ff;--soil:#171b36;--soil2:#1c2140;--pipe:#6b7194;--water:#3ee6d0;--bloom:#ffd45c;--sun:#ff8a4c;--btn:#e6e8ff;--btnfg:#0b0d1f;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0b0d1f;--fg:#e6e8ff;--soil:#171b36;--soil2:#1c2140;--pipe:#6b7194;--water:#3ee6d0;--bloom:#ffd45c;--sun:#ff8a4c;--btn:#e6e8ff;--btnfg:#0b0d1f;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:500 15px/1.45 Nunito,system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding-block:20px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));text-align:center}
+h1{font:800 2.2rem/1.1 "Baloo 2",system-ui,sans-serif;margin:0}
+p{margin:4px 0 12px}
+#stats{display:flex;justify-content:space-between;font:600 1rem "Baloo 2",system-ui,sans-serif;font-variant-numeric:tabular-nums;margin-bottom:8px}
+#board{display:grid;gap:3px;width:100%;aspect-ratio:1;touch-action:manipulation}
+.t{border:0;padding:0;background:var(--soil);border-radius:6px;cursor:pointer;min-width:0;min-height:0}
+.t:nth-child(odd){background:var(--soil2)}
+.t:focus-visible,.b:focus-visible{outline:3px solid var(--sun);outline-offset:1px}
+.t.locked{box-shadow:inset 0 0 0 3px var(--sun)}
+svg{display:block;width:100%;height:100%}
+.pipes{transition:transform .18s;transform-origin:50px 50px}
+.pipes path{stroke:var(--pipe);stroke-width:20;fill:none;stroke-linecap:butt}
+.wet .pipes path{stroke:var(--water)}
+.hub{fill:var(--pipe)}.wet .hub{fill:var(--water)}
+.bed{fill:var(--soil);stroke:var(--pipe);stroke-width:6}.wet .bed{stroke:var(--water)}
+.win{fill:var(--pipe)}.wet .win{fill:var(--bloom)}
+.tank{fill:var(--water);stroke:var(--fg);stroke-width:5}
+.atom{fill:none;stroke:var(--btnfg);stroke-width:4}
+#msg{min-height:3em;margin:10px 0;font-weight:700}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.b{font:700 1rem Nunito,system-ui,sans-serif;padding:10px 16px;border-radius:99px;border:2px solid var(--btn);background:transparent;color:var(--fg);cursor:pointer}
+.b.main{background:var(--btn);color:var(--btnfg)}
+.b:disabled{opacity:.4;cursor:default}
+@media (prefers-reduced-motion:reduce){.pipes{transition:none}}
+</style>
+<main>
+<h1>Space Station</h1>
+<p>Tap a piece to turn it. Route power from the reactor to light up every module.</p>
+<div id="stats"><span id="lvl"></span><span id="fl"></span><span id="mv"></span></div>
+<div id="board"></div>
+<div id="msg" aria-live="polite"></div>
+<div class="row">
+<button class="b" id="prev">Previous</button>
+<button class="b" id="hint">Hint</button>
+<button class="b" id="again">Restart</button>
+<button class="b" id="next">Skip level</button>
+</div>
+</main>
+<script>
+// bits: 1 up, 2 right, 4 down, 8 left
+const D=[[1,0,-1,4],[2,1,0,8],[4,0,1,1],[8,-1,0,2]];
+const rot=m=>((m<<1)|(m>>3))&15;
+const turn=(m,k)=>{for(let i=0;i<((k%4)+4)%4;i++)m=rot(m);return m};
+function rng(s){return()=>{s=(s+0x6D2B79F5)|0;let t=Math.imul(s^s>>>15,1|s);t=(t+Math.imul(t^t>>>7,61|t))^t;return((t^t>>>14)>>>0)/4294967296}}
+const sizeFor=l=>Math.min(7,4+Math.floor((l-1)/3));
+function flow(masks,n,src){const wet=new Set([src]),q=[src];while(q.length){const i=q.pop(),x=i%n,y=i/n|0;for(const[b,dx,dy,o]of D){const X=x+dx,Y=y+dy,j=Y*n+X;if(masks[i]&b&&X>=0&&Y>=0&&X<n&&Y<n&&masks[j]&o&&!wet.has(j)){wet.add(j);q.push(j)}}}return wet}
+function make(level){
+  const n=sizeFor(level),r=rng(level*7919+13),sol=Array(n*n).fill(0),src=(n/2|0)*n+(n/2|0);
+  const seen=new Set([src]),list=[src];
+  while(seen.size<n*n){
+    // mostly extend the newest branch, for long winding pipes
+    const k=r()<.65?list.length-1:r()*list.length|0,i=list[k],x=i%n,y=i/n|0;
+    const opts=D.map(([b,dx,dy,o])=>({b,o,X:x+dx,Y:y+dy})).filter(c=>c.X>=0&&c.Y>=0&&c.X<n&&c.Y<n&&!seen.has(c.Y*n+c.X));
+    if(!opts.length||(i!==src&&[1,2,4,8].filter(b=>sol[i]&b).length>=3)){
+      if(!opts.length){list.splice(k,1)} else {list.splice(k,1);list.unshift(i)}
+      continue}
+    const c=opts[r()*opts.length|0],j=c.Y*n+c.X;sol[i]|=c.b;sol[j]|=c.o;seen.add(j);list.push(j)}
+  const flowers=sol.map((m,i)=>i).filter(i=>i!==src&&[1,2,4,8].includes(sol[i]));
+  let spin;do{spin=sol.map(()=>r()*4|0);var w=flow(sol.map((m,i)=>turn(m,spin[i])),n,src)}while(flowers.every(f=>w.has(f)));
+  return{n,sol,src,flowers,spin}
+}
+if(typeof document!=="undefined"){
+const $=id=>document.getElementById(id);
+const store={get(){try{return JSON.parse(localStorage.getItem("mg"))||{}}catch(e){return{}}},set(v){try{localStorage.setItem("mg",JSON.stringify(v))}catch(e){}}};
+let save=store.get(),level,P,angle,locked,moves,done,hints;
+const masks=()=>P.sol.map((m,i)=>turn(m,angle[i]));
+function load(l,state){
+  level=l;P=make(l);
+  angle=state?state.angle:P.spin.slice();locked=new Set(state?state.locked:[]);moves=state?state.moves:0;hints=state?state.hints:0;done=false;
+  save.level=l;store.set(save);
+  const B=$("board");B.innerHTML="";B.style.gridTemplateColumns=B.style.gridTemplateRows=`repeat(${P.n},minmax(0,1fr))`;
+  P.sol.forEach((m,i)=>{
+    const e=document.createElement("button");e.className="t";
+    let s='<svg viewBox="0 0 100 100" aria-hidden="true"><g class="pipes">';
+    const ends={1:"50 0",2:"100 50",4:"50 100",8:"0 50"};
+    for(const b of[1,2,4,8])if(m&b)s+=`<path d="M50 50L${ends[b]}"/>`;
+    s+='</g><circle class="hub" cx="50" cy="50" r="10"/>';
+    if(i===P.src)s+='<circle class="tank" cx="50" cy="50" r="30"/>'+[0,60,120].map(a=>`<ellipse class="atom" cx="50" cy="50" rx="21" ry="8" transform="rotate(${a} 50 50)"/>`).join("");
+    else if(P.flowers.includes(i))s+='<rect class="bed" x="19" y="19" width="62" height="62" rx="20"/><circle class="win" cx="38" cy="50" r="9"/><circle class="win" cx="62" cy="50" r="9"/>';
+    e.innerHTML=s+"</svg>";
+    e.onclick=ev=>spin(i,ev.shiftKey?-1:1);
+    e.oncontextmenu=ev=>{ev.preventDefault();spin(i,-1)};
+    B.appendChild(e)});
+  draw();
+}
+function draw(){
+  const wet=flow(masks(),P.n,P.src),got=P.flowers.filter(f=>wet.has(f)).length;
+  done=got===P.flowers.length;
+  [...$("board").children].forEach((e,i)=>{
+    e.classList.toggle("wet",wet.has(i));e.classList.toggle("locked",locked.has(i));
+    e.querySelector(".pipes").style.transform=`rotate(${angle[i]*90}deg)`;
+    e.setAttribute("aria-label",`Row ${(i/P.n|0)+1}, column ${i%P.n+1}, ${i===P.src?"reactor":P.flowers.includes(i)?"module":"cable"}, ${wet.has(i)?"powered":"dark"}`)});
+  $("lvl").textContent="Level "+level;$("fl").textContent=`Modules ${got}/${P.flowers.length}`;$("mv").textContent="Turns "+moves;
+  if(done){
+    save.best=save.best||{};
+    if(!hints&&(!save.best[level]||moves<save.best[level])){save.best[level]=moves;store.set(save)}
+    $("msg").textContent=`All systems online! ${moves} turns${hints?", "+hints+" hints":""}.`;
+  } else $("msg").textContent=save.best&&save.best[level]?`Your best here: ${save.best[level]} turns`:"";
+  $("next").textContent=done?"Next level":"Skip level";$("next").classList.toggle("main",done);
+  $("hint").disabled=done;$("prev").disabled=level===1;
+}
+function spin(i,d){if(done||locked.has(i))return;angle[i]+=d;moves++;draw()}
+$("hint").onclick=()=>{
+  const m=masks(),wet=flow(m,P.n,P.src);
+  const wrong=m.map((v,i)=>i).filter(i=>m[i]!==P.sol[i]&&!locked.has(i));
+  if(!wrong.length)return;
+  const near=wrong.find(i=>wet.has(i))??wrong[0];
+  while(turn(P.sol[near],angle[near])!==P.sol[near])angle[near]++;
+  locked.add(near);hints++;draw()};
+$("again").onclick=()=>load(level);
+$("next").onclick=()=>load(level+1);
+$("prev").onclick=()=>load(Math.max(1,level-1));
+const start=d=>d&&d.level?load(d.level,d):load(save.level||1);
+window.claude?.hot?.snapshot?.(()=>({level,angle,locked:[...locked],moves,hints}));
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</html>
